@@ -22,6 +22,33 @@ import { DOSSIER_MAX_BYTES, DOSSIER_MAX_IMAGES, DossierError, GAME_PATH_MAX_BYTE
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
+// Pre-flight sanity check for this flight-game entry, added on top of the kit starter:
+// warn early (without changing the hand-in behaviour) if the source tree is incomplete,
+// so a local run surfaces a missing game page or a wrong screenshot count immediately
+// instead of only failing later inside buildDossier with a less obvious message.
+function preflightWarnings(sourceDir: string): string[] {
+  const warnings: string[] = [];
+  if (!existsSync(join(sourceDir, 'game', 'index.html'))) {
+    warnings.push('game/index.html is missing beside main.ts');
+  }
+  const shotsDir = join(sourceDir, 'screenshots');
+  if (!existsSync(shotsDir)) {
+    warnings.push('screenshots/ is missing beside main.ts (expected 3 or 4 PNG/JPEG shots)');
+  } else {
+    const shots = readdirSync(shotsDir)
+      .filter((name) => !name.startsWith('.') && /\.(png|jpe?g)$/i.test(name))
+      .sort();
+    if (shots.length < 3 || shots.length > 4) {
+      warnings.push(`screenshots/ holds ${shots.length} image(s), expected 3 or 4: ${shots.join(', ') || '(none)'}`);
+    }
+  }
+  return warnings;
+}
+
+for (const warning of preflightWarnings(here)) {
+  console.error(`main.ts: warning: ${warning}`);
+}
+
 mkdirSync(out, { recursive: true });
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
 mkdirSync(join(out, 'screenshots'), { recursive: true });
@@ -39,9 +66,18 @@ const caps: DossierCaps = {
   game_path_max_bytes: 1000,
 };
 try {
-  writeFileSync(
-    join(out, 'dossier.json'),
-    buildDossier(out, caps),
+  const dossier = buildDossier(out, caps);
+  writeFileSync(join(out, 'dossier.json'), dossier);
+  // One deterministic summary line for local runs (counts and sizes only, no
+  // timestamps or absolute paths), so two runs over the same tree log identically
+  // and a glance confirms game/, screenshots/ and dossier.json all landed.
+  const shotCount = readdirSync(join(out, 'screenshots'))
+    .filter((name) => !name.startsWith('.')).length;
+  const gameFileCount = readdirSync(join(out, 'game'), { recursive: true })
+    .filter((entry) => typeof entry === 'string').length;
+  console.log(
+    `main.ts: wrote dossier.json (${Buffer.byteLength(dossier)} bytes), ` +
+    `${shotCount} screenshot(s), ${gameFileCount} game entr${gameFileCount === 1 ? 'y' : 'ies'}`,
   );
 } catch (err) {
   if (!(err instanceof DossierError)) throw err;
